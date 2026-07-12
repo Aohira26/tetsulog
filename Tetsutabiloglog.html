@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>マイ鉄旅ログ - Firebase連携版</title>
+    <style>
+        body {
+            font-family: 'Helvetica Neue', Arial, sans-serif;
+            background-color: #f4f6f9;
+            margin: 0;
+            padding: 20px;
+            color: #333;
+        }
+        .container {
+            max-width: 500px;
+            margin: 0 auto;
+            background: white;
+            padding: 25px;
+            border-radius: 10px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+        }
+        h2 {
+            text-align: center;
+            color: #0073e6;
+        }
+        .form-group {
+            margin-bottom: 15px;
+        }
+        label {
+            display: block;
+            margin-bottom: 5px;
+            font-weight: bold;
+        }
+        input[type="text"], input[type="email"], input[type="password"] {
+            width: 100%;
+            padding: 10px;
+            box-sizing: border-box;
+            border: 1px solid #ccc;
+            border-radius: 5px;
+        }
+        button {
+            width: 100%;
+            padding: 12px;
+            background-color: #0073e6;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            font-size: 16px;
+            cursor: pointer;
+            margin-top: 10px;
+        }
+        button:hover {
+            background-color: #005bb5;
+        }
+        .toggle-link {
+            text-align: center;
+            margin-top: 15px;
+            font-size: 14px;
+        }
+        .toggle-link a {
+            color: #0073e6;
+            text-decoration: none;
+        }
+        .hidden {
+            display: none;
+        }
+        .log-item {
+            background: #eef5fc;
+            padding: 10px;
+            margin-top: 10px;
+            border-left: 5px solid #0073e6;
+            border-radius: 3px;
+        }
+        .loading {
+            text-align: center;
+            color: #666;
+            font-weight: bold;
+            padding: 20px;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div id="loading-section" class="loading">Firebaseに接続中...</div>
+
+    <div id="auth-section" class="hidden">
+        <h2 id="auth-title">マイ鉄旅ログ - ログイン</h2>
+        <div class="form-group">
+            <label for="email">メールアドレス</label>
+            <input type="email" id="email" placeholder="example@train.com">
+        </div>
+        <div class="form-group">
+            <label for="password">パスワード</label>
+            <input type="password" id="password" placeholder="パスワードを入力">
+        </div>
+        <button id="btn-auth">ログイン</button>
+        <div class="toggle-link">
+            <a href="#" id="auth-toggle">新規アカウント作成はこちら</a>
+        </div>
+    </div>
+
+    <div id="main-section" class="hidden">
+        <h2>マイ鉄旅ログ 管理画面</h2>
+        <p>おかえりなさい！ <span id="user-display" style="font-weight:bold;"></span> さん</p>
+        <button id="btn-logout" style="background-color: #e04444; padding: 5px 10px; font-size: 12px; width: auto; margin-bottom: 20px;">ログアウト</button>
+        
+        <hr>
+
+        <h3>新しく旅ログを保存する</h3>
+        <div class="form-group">
+            <label for="trip-name">旅行名</label>
+            <input type="text" id="trip-name" placeholder="（例）しまかぜ個室で行く伊勢志摩の旅">
+        </div>
+        <div class="form-group">
+            <label for="trip-url">URL</label>
+            <input type="text" id="trip-url" placeholder="https://...">
+        </div>
+        <button id="btn-save">この旅ログを保存</button>
+
+        <h3 style="margin-top: 30px;">保存済みの旅ログ一覧</h3>
+        <div id="log-list"></div>
+    </div>
+</div>
+
+<script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
+    import { 
+        getAuth, 
+        createUserWithEmailAndPassword, 
+        signInWithEmailAndPassword, 
+        signOut, 
+        onAuthStateChanged 
+    } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
+    import { 
+        getFirestore, 
+        collection, 
+        addDoc, 
+        query, 
+        where, 
+        getDocs
+    } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+
+    // Firebaseの設定
+    const firebaseConfig = {
+        apiKey: "AIzaSyBujl8J1tQfwx8QUwYSLhpg31Fvg-YBThI",
+        authDomain: "tetsutabi-log-log.firebaseapp.com",
+        projectId: "tetsutabi-log-log",
+        storageBucket: "tetsutabi-log-log.firebasestorage.app",
+        messagingSenderId: "128808335257",
+        appId: "1:128808335257:web:278427a48d47a338eb0508"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+
+    let isSignUpMode = false;
+    let currentUser = null;
+
+    const loadingSection = document.getElementById('loading-section');
+    const authSection = document.getElementById('auth-section');
+    const mainSection = document.getElementById('main-section');
+    const authTitle = document.getElementById('auth-title');
+    const btnAuth = document.getElementById('btn-auth');
+    const authToggle = document.getElementById('auth-toggle');
+    const userDisplay = document.getElementById('user-display');
+    const logListDiv = document.getElementById('log-list');
+
+    onAuthStateChanged(auth, (user) => {
+        loadingSection.classList.add('hidden');
+        if (user) {
+            currentUser = user;
+            userDisplay.innerText = user.email;
+            authSection.classList.add('hidden');
+            mainSection.classList.remove('hidden');
+            displayLogs(); 
+        } else {
+            currentUser = null;
+            authSection.classList.remove('hidden');
+            mainSection.classList.add('hidden');
+        }
+    });
+
+    authToggle.addEventListener('click', (e) => {
+        e.preventDefault();
+        isSignUpMode = !isSignUpMode;
+        if (isSignUpMode) {
+            authTitle.innerText = "マイ鉄旅ログ - 新規登録";
+            btnAuth.innerText = "アカウントを作成";
+            authToggle.innerText = "すでにアカウントをお持ちの方はこちら";
+        } else {
+            authTitle.innerText = "マイ鉄旅ログ - ログイン";
+            btnAuth.innerText = "ログイン";
+            authToggle.innerText = "新規アカウント作成はこちら";
+        }
+    });
+
+    btnAuth.addEventListener('click', async () => {
+        const email = document.getElementById('email').value;
+        const password = document.getElementById('password').value;
+
+        if (!email || !password) {
+            alert('メールアドレスとパスワードを入力してな！');
+            return;
+        }
+
+        try {
+            if (isSignUpMode) {
+                await createUserWithEmailAndPassword(auth, email, password);
+                alert('アカウントを作成したで！');
+            } else {
+                await signInWithEmailAndPassword(auth, email, password);
+            }
+        } catch (error) {
+            console.error(error);
+            alert('エラーが発生したわ：' + error.message);
+        }
+    });
+
+    document.getElementById('btn-logout').addEventListener('click', async () => {
+        try {
+            await signOut(auth);
+            alert('ログアウトしたで！');
+            document.getElementById('email').value = "";
+            document.getElementById('password').value = "";
+        } catch (error) {
+            alert('ログアウトに失敗しました');
+        }
+    });
+
+    document.getElementById('btn-save').addEventListener('click', async () => {
+        const tripName = document.getElementById('trip-name').value;
+        const tripUrl = document.getElementById('trip-url').value;
+
+        if (!tripName || !tripUrl) {
+            alert('旅行名とURL、両方入力してな！');
+            return;
+        }
+
+        try {
+            await addDoc(collection(db, "logs"), {
+                uid: currentUser.uid,
+                name: tripName,
+                url: tripUrl,
+                createdAt: new Date()
+            });
+
+            alert('旅ログをFirebaseに保存したで！');
+            document.getElementById('trip-name').value = "";
+            document.getElementById('trip-url').value = "";
+            
+            displayLogs(); 
+        } catch (error) {
+            console.error("データ保存エラー:", error);
+            alert('データの保存に失敗したわ');
+        }
+    });
+
+    // 設定なしでデータを取得して表示する関数
+    async function displayLogs() {
+        logListDiv.innerHTML = "<p>読み込み中...</p>";
+        
+        try {
+            // orderByを外して、自分のデータ（uid）の絞り込みだけに修正！
+            const q = query(
+                collection(db, "logs"), 
+                where("uid", "==", currentUser.uid)
+            );
+            
+            const querySnapshot = await getDocs(q);
+            logListDiv.innerHTML = ""; 
+
+            if (querySnapshot.empty) {
+                logListDiv.innerHTML = "<p style='color: #666;'>まだ保存された旅ログはありません。</p>";
+                return;
+            }
+
+            // 配列に一度入れて、JavaScript側で並び替え処理（これならインデックス不要！）
+            const logsArray = [];
+            querySnapshot.forEach((doc) => {
+                logsArray.push(doc.data());
+            });
+
+            // 新しい日付順に並び替え
+            logsArray.sort((a, b) => b.createdAt.toDate() - a.createdAt.toDate());
+
+            // 画面に表示
+            logsArray.forEach((log) => {
+                const logItem = document.createElement('div');
+                logItem.className = 'log-item';
+                logItem.innerHTML = `<strong>${log.name}</strong><br><a href="${log.url}" target="_blank">${log.url}</a>`;
+                logListDiv.appendChild(logItem);
+            });
+        } catch (error) {
+            console.error("データ取得エラー:", error);
+            logListDiv.innerHTML = "<p style='color: red;'>データの取得に失敗しました。</p>";
+        }
+    }
+</script>
+
+</body>
+</html>
