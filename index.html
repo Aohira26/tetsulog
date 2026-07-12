@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>マイ鉄旅ログ - Firebase連携版</title>
+    <title>マイ鉄旅ログ - log</title>
     <style>
         body {
             font-family: 'Helvetica Neue', Arial, sans-serif;
@@ -67,16 +67,43 @@
         }
         .log-item {
             background: #eef5fc;
-            padding: 10px;
+            padding: 12px;
             margin-top: 10px;
             border-left: 5px solid #0073e6;
             border-radius: 3px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .log-content {
+            flex-grow: 1;
+            margin-right: 10px;
+        }
+        .btn-edit {
+            background-color: #f0ad4e;
+            color: white;
+            border: none;
+            padding: 6px 12px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 13px;
+            width: auto;
+            margin-top: 0;
+        }
+        .btn-edit:hover {
+            background-color: #ec971f;
         }
         .loading {
             text-align: center;
             color: #666;
             font-weight: bold;
             padding: 20px;
+        }
+        #btn-cancel-edit {
+            background-color: #aaa;
+        }
+        #btn-cancel-edit:hover {
+            background-color: #888;
         }
     </style>
 </head>
@@ -108,7 +135,7 @@
         
         <hr>
 
-        <h3>新しく旅ログを保存する</h3>
+        <h3 id="form-title">新しく旅ログを保存する</h3>
         <div class="form-group">
             <label for="trip-name">旅行名</label>
             <input type="text" id="trip-name" placeholder="（例）しまかぜ個室で行く伊勢志摩の旅">
@@ -118,6 +145,7 @@
             <input type="text" id="trip-url" placeholder="https://...">
         </div>
         <button id="btn-save">この旅ログを保存</button>
+        <button id="btn-cancel-edit" class="hidden">編集をキャンセル</button>
 
         <h3 style="margin-top: 30px;">保存済みの旅ログ一覧</h3>
         <div id="log-list"></div>
@@ -139,7 +167,9 @@
         addDoc, 
         query, 
         where, 
-        getDocs
+        getDocs,
+        doc,
+        updateDoc
     } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 
     // Firebaseの設定
@@ -158,6 +188,7 @@
 
     let isSignUpMode = false;
     let currentUser = null;
+    let editDocId = null; // 現在編集中のデータのIDを覚える変数
 
     const loadingSection = document.getElementById('loading-section');
     const authSection = document.getElementById('auth-section');
@@ -167,6 +198,12 @@
     const authToggle = document.getElementById('auth-toggle');
     const userDisplay = document.getElementById('user-display');
     const logListDiv = document.getElementById('log-list');
+    
+    const formTitle = document.getElementById('form-title');
+    const btnSave = document.getElementById('btn-save');
+    const btnCancelEdit = document.getElementById('btn-cancel-edit');
+    const tripNameInput = document.getElementById('trip-name');
+    const tripUrlInput = document.getElementById('trip-url');
 
     onAuthStateChanged(auth, (user) => {
         loadingSection.classList.add('hidden');
@@ -225,14 +262,16 @@
             alert('ログアウトしたで！');
             document.getElementById('email').value = "";
             document.getElementById('password').value = "";
+            resetForm();
         } catch (error) {
             alert('ログアウトに失敗しました');
         }
     });
 
-    document.getElementById('btn-save').addEventListener('click', async () => {
-        const tripName = document.getElementById('trip-name').value;
-        const tripUrl = document.getElementById('trip-url').value;
+    // 保存・更新ボタンを押したとき
+    btnSave.addEventListener('click', async () => {
+        const tripName = tripNameInput.value;
+        const tripUrl = tripUrlInput.value;
 
         if (!tripName || !tripUrl) {
             alert('旅行名とURL、両方入力してな！');
@@ -240,30 +279,53 @@
         }
 
         try {
-            await addDoc(collection(db, "logs"), {
-                uid: currentUser.uid,
-                name: tripName,
-                url: tripUrl,
-                createdAt: new Date()
-            });
-
-            alert('旅ログをFirebaseに保存したで！');
-            document.getElementById('trip-name').value = "";
-            document.getElementById('trip-url').value = "";
+            if (editDocId) {
+                // 【編集モード】既存のデータを更新する
+                const docRef = doc(db, "logs", editDocId);
+                await updateDoc(docRef, {
+                    name: tripName,
+                    url: tripUrl
+                });
+                alert('旅ログを更新したで！');
+            } else {
+                // 【通常モード】新しくデータを追加する
+                await addDoc(collection(db, "logs"), {
+                    uid: currentUser.uid,
+                    name: tripName,
+                    url: tripUrl,
+                    createdAt: new Date()
+                });
+                alert('旅ログをFirebaseに保存したで！');
+            }
             
+            resetForm();
             displayLogs(); 
         } catch (error) {
-            console.error("データ保存エラー:", error);
-            alert('データの保存に失敗したわ');
+            console.error("データ処理エラー:", error);
+            alert('処理に失敗したわ');
         }
     });
 
-    // 設定なしでデータを取得して表示する関数
+    // 編集キャンセルボタンを押したとき
+    btnCancelEdit.addEventListener('click', () => {
+        resetForm();
+    });
+
+    // 入力フォームの状態を元に戻す関数
+    function resetForm() {
+        editDocId = null;
+        formTitle.innerText = "新しく旅ログを保存する";
+        btnSave.innerText = "この旅ログを保存";
+        btnCancelEdit.classList.add('hidden');
+        tripNameInput.value = "";
+        tripUrlInput.value = "";
+    }
+
+    // データを取得して表示する関数
     async function displayLogs() {
         logListDiv.innerHTML = "<p>読み込み中...</p>";
         
         try {
-            // orderByを外して、自分のデータ（uid）の絞り込みだけに修正！
             const q = query(
                 collection(db, "logs"), 
                 where("uid", "==", currentUser.uid)
@@ -277,10 +339,10 @@
                 return;
             }
 
-            // 配列に一度入れて、JavaScript側で並び替え処理（これならインデックス不要！）
             const logsArray = [];
             querySnapshot.forEach((doc) => {
-                logsArray.push(doc.data());
+                // 後で編集するためにドキュメントの「ID」も一緒に保持する
+                logsArray.push({ id: doc.id, ...doc.data() });
             });
 
             // 新しい日付順に並び替え
@@ -290,7 +352,31 @@
             logsArray.forEach((log) => {
                 const logItem = document.createElement('div');
                 logItem.className = 'log-item';
-                logItem.innerHTML = `<strong>${log.name}</strong><br><a href="${log.url}" target="_blank">${log.url}</a>`;
+                
+                // 左側のテキスト部分
+                const contentDiv = document.createElement('div');
+                contentDiv.className = 'log-content';
+                contentDiv.innerHTML = `<strong>${log.name}</strong><br><a href="${log.url}" target="_blank">${log.url}</a>`;
+                
+                // 右側の編集ボタン部分
+                const editBtn = document.createElement('button');
+                editBtn.className = 'btn-edit';
+                editBtn.innerText = '編集';
+                
+                // 編集ボタンが押された時の動きを仕込む
+                editBtn.addEventListener('click', () => {
+                    editDocId = log.id; // 編集中のIDをキープ
+                    formTitle.innerText = "旅ログを編集する";
+                    btnSave.innerText = "変更を保存";
+                    btnCancelEdit.classList.remove('hidden');
+                    tripNameInput.value = log.name;
+                    tripUrlInput.value = log.url;
+                    // 画面の一番上（入力フォーム）へスクロール
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                });
+
+                logItem.appendChild(contentDiv);
+                logItem.appendChild(editBtn);
                 logListDiv.appendChild(logItem);
             });
         } catch (error) {
